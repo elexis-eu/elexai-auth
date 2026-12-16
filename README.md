@@ -16,13 +16,13 @@ down in the [token contract](docs/contract.md).
 | Component | Stack | Use | Guide |
 | --- | --- | --- | --- |
 | LinkingTK | FastAPI | Python `protect()`, wrapped from outside the LinkingTK repository | [LinkingTK](docs/integrating.md#linkingtk) |
-| Elexifier API | Python | Python `protect()` (FastAPI) or `protect_wsgi()` (Flask, Django) | [Elexifier](docs/integrating.md#elexifier) |
+| Elexifier | FastAPI, React | None of these packages: its server signs users in as an OIDC client. Its API does not accept bearer tokens yet | [Elexifier](docs/integrating.md#elexifier) |
 | Lexonomy | Python, Bottle | Python `protect_wsgi(optional=True)` next to Lexonomy's own logins | [Lexonomy](docs/integrating.md#lexonomy) |
 | Wikibase (`kg.elex.is`) | MediaWiki | The `ElexaiAuth` extension for API calls; the OpenID Connect extension for browser login | [Wikibase](docs/integrating.md#wikibase-mediawiki) |
 | Portal | FastAPI | Python `TokenValidator` for its own login | [portal repository](https://github.com/elexis-eu/elexai-portal) |
 
-Browser front ends (Riot, Vue, React) do not use these packages. They sign
-in with a standard OIDC library such as `oidc-client-ts` and send the access
+Browser front ends that call an API directly (Riot, Vue, React) do not use these
+packages. They sign in with a standard OIDC library such as `oidc-client-ts` and send the access
 token to their API. There is no Node.js server package because no ELEXAI
 component needs one yet. If one does, it should follow the
 [token contract](docs/contract.md).

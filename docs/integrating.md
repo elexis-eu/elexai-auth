@@ -5,11 +5,13 @@ design, including when to use the oauth2-proxy gateway instead, is in
 [section 4.5 of the portal README](https://github.com/elexis-eu/elexai-portal#45-integrating-the-components).
 
 - [Keycloak: register the service](#keycloak-register-the-service)
+- [Choose how to integrate](#choose-how-to-integrate)
 - [LinkingTK](#linkingtk)
 - [Elexifier](#elexifier)
 - [Lexonomy](#lexonomy)
 - [Wikibase (MediaWiki)](#wikibase-mediawiki)
 - [A new Python service](#a-new-python-service)
+- [An application with its own sign-in](#an-application-with-its-own-sign-in)
 
 ## Keycloak: register the service
 
@@ -30,8 +32,24 @@ the audience its tokens must carry.
    [realm-elexai.json](https://github.com/elexis-eu/elexai-portal/blob/main/keycloak/realm-elexai.json).
 3. **Roles**: the realm's role mappers already add `roles` and
    `realm_access.roles`. Nothing to do per client.
-4. Set `ELEXAI_AUTH_ISSUER` and `ELEXAI_AUTH_AUDIENCE` (the client ID) on the
-   service.
+4. **Permissions**: add the ones your service checks, named
+   `<service>:<action>`, to
+   [permissions.tsv](https://github.com/elexis-eu/elexai-portal/blob/main/keycloak/permissions.tsv)
+   and `realm-elexai.json`.
+5. For a service that checks tokens with elexai-auth, set `ELEXAI_AUTH_ISSUER`
+   and `ELEXAI_AUTH_AUDIENCE` (the client ID) on the service.
+
+The issuer is `https://auth.elex.is/realms/elexai` in production and
+`http://auth.localhost/realms/elexai` in the local stack. An OIDC library finds
+all endpoints from `<issuer>/.well-known/openid-configuration`.
+
+## Choose how to integrate
+
+| Your service | What to do | Example |
+| --- | --- | --- |
+| An API called with access tokens | Check tokens with elexai-auth | [LinkingTK](#linkingtk), [a new Python service](#a-new-python-service) |
+| An application with its own pages and server | Sign users in as a confidential OIDC client and keep your own session | [Elexifier](#elexifier), [general steps](#an-application-with-its-own-sign-in) |
+| An application that keeps its existing accounts | Add ELEXAI sign-in next to them | [Lexonomy](#lexonomy) |
 
 ## LinkingTK
 
@@ -55,21 +73,37 @@ protect(
 
 ## Elexifier
 
-Phase 1 puts Elexifier behind oauth2-proxy (forward auth), so its code does not
-change. Phase 2 moves the API to native token checks:
+Integrated since 15 December 2026, at `elexifier.elex.is`. Elexifier has its own
+pages and server, so it signs users in itself (a backend for frontend) and does
+not use elexai-auth. Tokens stay on the server; the browser gets Elexifier's own
+session cookies.
 
-- **FastAPI or Starlette:** `protect(app, AuthSettings.from_env(), ...)` as for
-  LinkingTK. Use `Depends(current_user)` where a route needs to know who is
-  calling, for example to store conversions per `user.sub`.
-- **Flask or Django:** `app.wsgi_app = protect_wsgi(app.wsgi_app, ...)` (Flask),
-  or wrap the WSGI `application` in `wsgi.py` (Django). Read the user with
-  `wsgi_user(request.environ)`.
+- **Client:** `elexifier`, confidential, standard flow with PKCE, redirect URI
+  `<Elexifier URL>/auth/callback`. The integration repository creates and updates
+  it with
+  [configure-elexifier.sh](https://github.com/elexis-eu/elexai-integration/blob/main/services/elexifier/configure-elexifier.sh).
+- **Settings** (not the `ELEXAI_AUTH_*` ones):
 
-Suggested rules: everything needs `user`; uploads and conversions need
-`lexicographer`; the paid LLM models need `llm-premium`.
+  | Variable | Value |
+  | --- | --- |
+  | `OIDC_ISSUER` | The realm's issuer URL |
+  | `OIDC_CLIENT_ID` | `elexifier` |
+  | `OIDC_CLIENT_SECRET` | The client's secret |
+  | `OIDC_REQUIRED_ROLE` | `elexifier:convert` |
 
-The UI then signs in as a public OIDC client with PKCE and sends the access
-token with each API call.
+- **Access:** checked at sign-in. Without `elexifier:convert`, sign-in ends at a
+  "no access" page and no user is created. The realm role `admin` makes an
+  Elexifier administrator.
+- **Sign-out:** ends Elexifier's session, then the one at Keycloak.
+
+Not done yet:
+
+- **Bearer tokens:** the API accepts only Elexifier's own session, so scripts
+  cannot call it through the portal's proxy. It is a FastAPI app, so elexai-auth
+  can check the tokens, but they must be accepted next to the session cookie.
+  The portal's client also needs an Audience mapper for `elexifier`.
+- **Back-channel logout:** signing out in the portal does not end Elexifier's
+  session.
 
 ## Lexonomy
 
@@ -92,11 +126,20 @@ bottle.run(app=app, ...)
 # in the verifyLogin path: an ELEXAI user takes precedence over cookies
 user = wsgi_user(bottle.request.environ)
 if user is not None:
-    lexonomy_user = find_or_create_by_email(user.email)  # a helper to add to ops.py
+    lexonomy_user = find_or_link_user(user)  # a helper to add to ops.py; see below
 ```
 
 `ELEXAI_AUTH_AUDIENCE=lexonomy`. Paths are matched against `PATH_INFO`, which
 includes Lexonomy's `rootPath`.
+
+**Matching by email needs verified emails.** Anyone can register in the realm,
+and it asks people to verify their email only where outgoing mail is set up
+(`configure-realm.sh` in the portal repository switches this). Without that
+check, someone could register with another person's address and take over their
+Lexonomy account. Before linking to an existing account, require the `email_verified`
+claim to be true or have the user confirm with their Lexonomy password. Then
+store the ELEXAI `sub` and match on that. This applies to API calls and browser
+login alike.
 
 **Browser login.** Lexonomy already has a single sign-on entry point for
 Sketch Engine (`skelogin.json/<token>`), which validates a JWT and sets the two
@@ -111,8 +154,11 @@ authorization code flow:
    claims = TokenValidator(AuthSettings.from_env()).decode(id_token, audience="lexonomy")
    ```
 
-3. It finds or creates the Lexonomy user by `claims["email"]`, then sets
-   `email` and `sessionkey` exactly as `login.json` does.
+   Also check that the `nonce` claim is the one you sent.
+
+3. It finds the Lexonomy user linked to `claims["sub"]`, or links or creates one
+   as described above, then sets `email` and `sessionkey` exactly as
+   `login.json` does.
 
 The portal's backend ([oidc.py](https://github.com/elexis-eu/elexai-portal/blob/main/backend/src/elexai_portal/oidc.py))
 is a worked example of steps 1 and 2. This change goes into the Lexonomy
@@ -158,3 +204,24 @@ the integration repository.
 Forward the incoming token only if the target service is in its audience.
 Otherwise use OAuth 2 token exchange (RFC 8693) to get a token for the target,
 or client credentials for background jobs with no user.
+
+## An application with its own sign-in
+
+Use a standard OIDC library for your framework, with the authorization code
+flow and PKCE. Besides signing users in, the application must:
+
+1. **Validate the ID token:** signature, issuer, audience (your client ID),
+   expiry, and the `nonce` you sent. Check `state` in the callback too.
+2. **Check a permission at sign-in.** Anyone can register in the realm, so a
+   valid sign-in alone must not give access. Read the roles from the access
+   token, where the realm always puts them.
+3. **Key users on `sub`,** not on username or email, which can change.
+4. **Sign out at Keycloak too:** send the browser to the realm's
+   `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri`.
+   Register that URI on the client.
+5. **Support back-channel logout,** or keep sessions short. Otherwise signing
+   out elsewhere leaves your session open.
+
+Worked examples: the portal's
+[oidc.py](https://github.com/elexis-eu/elexai-portal/blob/main/backend/src/elexai_portal/oidc.py)
+and Elexifier's `apps/api/src/elexifier_api/auth/oidc.py` and `routers/auth.py`.
