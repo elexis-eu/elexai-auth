@@ -24,14 +24,21 @@ the audience its tokens must carry.
    - A server-rendered app that also signs users in (Lexonomy, MediaWiki):
      client authentication on, standard flow on, and its redirect URI.
    - A single-page front end: public client, standard flow with PKCE.
+
+   For `wikibase`, `lexonomy` and `chatlex`, the integration repository has a script:
+   [configure-partner-client.sh](https://github.com/elexis-eu/elexai-integration/blob/main/services/partners/configure-partner-client.sh).
 2. **Put the service in the token's audience.** A token carries the audience
    of the client that *asked* for it. Every client that calls the service
    (the portal, the service's own front end, another service) needs an
    *Audience* mapper with *Included Client Audience* set to the service. The
    portal already has one for `linkingtk` in
    [realm-elexai.json](https://github.com/elexis-eu/elexai-portal/blob/main/keycloak/realm-elexai.json).
-3. **Roles**: the realm's role mappers already add `roles` and
-   `realm_access.roles`. Nothing to do per client.
+3. **Roles**: every access token already has them in `realm_access.roles`, which
+   elexai-auth reads, so an API needs nothing more. ID tokens do not. If an
+   application reads roles from the ID token or userinfo (MediaWiki does), add a
+   *User Realm Role* mapper to its client: claim name `roles`, multivalued, added
+   to the ID token, access token and userinfo. The `portal` and `wikibase`
+   clients have one.
 4. **Permissions**: add the ones your service checks, named
    `<service>:<action>`, to
    [permissions.tsv](https://github.com/elexis-eu/elexai-portal/blob/main/keycloak/permissions.tsv)
@@ -178,8 +185,11 @@ person. It never creates accounts, so a person signs in to the wiki in a
 browser once before their tokens work there. Setup is in
 [mediawiki/README.md](../mediawiki/README.md).
 
-The wiki at `kg.elex.is` is run by partners. Installing either extension there
-needs their agreement (portal question Q6).
+The wiki at `kg.elex.is` is run by partners. Its client, `wikibase`, has been in
+the production realm since 16 December 2026, with the redirect URI
+`https://kg.elex.is/wiki/Special:PluggableAuthLogin`. Browser login is being set
+up; installing ElexaiAuth there still needs the partners' agreement (portal
+question Q6).
 
 ## A new Python service
 

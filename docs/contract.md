@@ -33,7 +33,7 @@ through.
 | `username` | `preferred_username` |
 | `email` | `email` |
 | `name` | `name` |
-| `roles` | Union of `roles` (flat claim added by the ELEXAI realm) and `realm_access.roles` (Keycloak default) |
+| `roles` | Union of `roles` (flat claim, only from clients with a mapper for it, such as `portal`) and `realm_access.roles` (Keycloak default, in every access token) |
 | `groups` | `groups`, without the leading `/` of Keycloak group paths |
 | `claims` | All claims, for anything else |
 
